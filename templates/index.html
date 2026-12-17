@@ -1,0 +1,1295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rubik's Cube Solver</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    /* =====================================================================
+       DESIGN TOKENS
+       ===================================================================== */
+    :root {
+      --bg:          #0e0f11;
+      --surface:     #17191d;
+      --surface-2:   #1f2127;
+      --border:      #2a2d35;
+      --text:        #e8eaed;
+      --text-dim:    #7a7f8e;
+      --text-dimmer: #4a4f5e;
+
+      /* Cube face colors — intentionally saturated, true to the physical toy */
+      --white:   #f5f5f0;
+      --yellow:  #ffd700;
+      --red:     #c8102e;
+      --orange:  #ff5800;
+      --blue:    #0051a2;
+      --green:   #009b48;
+      --gray:    #2a2d35;   /* unset sticker */
+
+      --accent:  #ffd700;   /* yellow — the only non-neutral accent */
+      --radius:  6px;
+    }
+
+    /* =====================================================================
+       RESET & BASE
+       ===================================================================== */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 15px;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    /* =====================================================================
+       LAYOUT
+       ===================================================================== */
+    .app {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      min-height: 100vh;
+    }
+
+    header {
+      padding: 20px 32px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .logo-cubes {
+      display: flex;
+      gap: 3px;
+    }
+    .logo-cube {
+      width: 10px; height: 10px;
+      border-radius: 2px;
+    }
+
+    header h1 {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    header .subtitle {
+      font-size: 13px;
+      color: var(--text-dim);
+      margin-left: auto;
+    }
+
+    .main {
+      display: grid;
+      grid-template-columns: 1fr 360px;
+      gap: 0;
+      height: calc(100vh - 65px);
+      overflow: hidden;
+    }
+
+    /* Left panel: cube editor */
+    .editor-panel {
+      padding: 28px 32px;
+      overflow-y: auto;
+      border-right: 1px solid var(--border);
+    }
+
+    /* Right panel: solution */
+    .solution-panel {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* =====================================================================
+       SECTION HEADERS
+       ===================================================================== */
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--text-dimmer);
+      margin-bottom: 16px;
+    }
+
+    /* =====================================================================
+       COLOR PALETTE
+       ===================================================================== */
+    .palette-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 28px;
+      align-items: center;
+    }
+
+    .palette-swatch {
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius);
+      cursor: pointer;
+      border: 2px solid transparent;
+      transition: transform 0.1s, border-color 0.1s;
+      position: relative;
+    }
+
+    .palette-swatch:hover { transform: scale(1.1); }
+
+    .palette-swatch.active {
+      border-color: #fff;
+      transform: scale(1.15);
+    }
+
+    .palette-swatch.active::after {
+      content: '';
+      position: absolute;
+      inset: -5px;
+      border-radius: 8px;
+      border: 2px solid rgba(255,255,255,0.3);
+    }
+
+    .palette-label {
+      font-size: 12px;
+      color: var(--text-dim);
+      margin-left: 4px;
+    }
+
+    /* =====================================================================
+       CUBE NET (unfolded layout)
+       ===================================================================== */
+    /*
+      Classic cross layout:
+              [U]
+         [L] [F] [R] [B]
+              [D]
+    */
+    .cube-net {
+      display: grid;
+      grid-template-areas:
+        ". U . ."
+        "L F R B"
+        ". D . .";
+      gap: 6px;
+      width: fit-content;
+      margin: 0 auto 28px;
+    }
+
+    .face-wrapper { display: flex; flex-direction: column; gap: 4px; }
+
+    .face-wrapper[data-face="U"] { grid-area: U; }
+    .face-wrapper[data-face="L"] { grid-area: L; }
+    .face-wrapper[data-face="F"] { grid-area: F; }
+    .face-wrapper[data-face="R"] { grid-area: R; }
+    .face-wrapper[data-face="D"] { grid-area: D; }
+    .face-wrapper[data-face="B"] { grid-area: B; }
+
+    .face-name {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-dimmer);
+      text-align: center;
+    }
+
+    .face-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 44px);
+      grid-template-rows: repeat(3, 44px);
+      gap: 3px;
+      background: var(--surface-2);
+      padding: 4px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+    }
+
+    .sticker {
+      border-radius: 4px;
+      cursor: pointer;
+      background: var(--gray);
+      transition: transform 0.08s, filter 0.08s;
+      border: 1px solid rgba(0,0,0,0.3);
+      position: relative;
+    }
+
+    .sticker:hover {
+      transform: scale(0.92);
+      filter: brightness(1.2);
+    }
+
+    /* Center sticker — fixed, slightly different style */
+    .sticker.center {
+      cursor: default;
+      opacity: 0.85;
+    }
+    .sticker.center::after {
+      content: '·';
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      color: rgba(0,0,0,0.35);
+      font-weight: 900;
+    }
+    .sticker.center:hover { transform: none; }
+
+    /* Color classes */
+    .color-U { background: var(--white); }
+    .color-D { background: var(--yellow); }
+    .color-R { background: var(--red); }
+    .color-L { background: var(--orange); }
+    .color-F { background: var(--green); }
+    .color-B { background: var(--blue); }
+
+    /* =====================================================================
+       ACTION BUTTONS
+       ===================================================================== */
+    .action-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      padding: 9px 18px;
+      border-radius: var(--radius);
+      border: none;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+      letter-spacing: 0.01em;
+    }
+    .btn:hover { opacity: 0.88; }
+    .btn:active { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; transform: none; }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #111;
+    }
+
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-danger {
+      background: transparent;
+      color: #e05252;
+      border: 1px solid #3d2020;
+    }
+    .btn-danger:hover { background: rgba(200,16,46,0.1); }
+
+    /* =====================================================================
+       STATUS / ERROR MESSAGES
+       ===================================================================== */
+    .status-bar {
+      margin-top: 16px;
+      padding: 10px 14px;
+      border-radius: var(--radius);
+      font-size: 13px;
+      display: none;
+    }
+    .status-bar.visible { display: block; }
+    .status-bar.error {
+      background: rgba(200,16,46,0.12);
+      border: 1px solid rgba(200,16,46,0.3);
+      color: #ff6b6b;
+    }
+    .status-bar.success {
+      background: rgba(0,155,72,0.12);
+      border: 1px solid rgba(0,155,72,0.3);
+      color: #5dba80;
+    }
+    .status-bar.info {
+      background: rgba(0,81,162,0.12);
+      border: 1px solid rgba(0,81,162,0.3);
+      color: #6b9ddb;
+    }
+
+    /* =====================================================================
+       SOLUTION PANEL
+       ===================================================================== */
+    .solution-header {
+      padding: 20px 24px 16px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .solution-header h2 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-dimmer);
+      margin-bottom: 12px;
+    }
+
+    /* Progress bar */
+    .progress-track {
+      height: 3px;
+      background: var(--border);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 99px;
+      transition: width 0.3s;
+      width: 0%;
+    }
+
+    .progress-label {
+      font-size: 12px;
+      color: var(--text-dim);
+      margin-top: 8px;
+    }
+
+    /* Current move display */
+    .move-display {
+      padding: 20px 24px;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .move-notation {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 52px;
+      font-weight: 600;
+      line-height: 1;
+      color: var(--accent);
+      margin-bottom: 8px;
+      letter-spacing: -0.02em;
+      min-height: 52px;
+    }
+
+    .move-explanation {
+      font-size: 14px;
+      color: var(--text-dim);
+      min-height: 22px;
+    }
+
+    /* Navigation controls */
+    .nav-controls {
+      padding: 16px 24px;
+      display: flex;
+      gap: 8px;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-controls .btn {
+      flex: 1;
+      text-align: center;
+      padding: 10px 8px;
+      font-size: 13px;
+    }
+
+    /* Full solution list */
+    .solution-list-header {
+      padding: 14px 24px 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-shrink: 0;
+    }
+
+    .solution-list-header span {
+      font-size: 12px;
+      color: var(--text-dimmer);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-weight: 600;
+    }
+
+    .solution-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 24px 24px;
+    }
+
+    .solution-scroll::-webkit-scrollbar { width: 4px; }
+    .solution-scroll::-webkit-scrollbar-track { background: transparent; }
+    .solution-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
+
+    .move-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .move-chip {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 4px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      cursor: pointer;
+      transition: all 0.1s;
+      min-width: 40px;
+      text-align: center;
+    }
+    .move-chip:hover { border-color: var(--accent); color: var(--text); }
+    .move-chip.done {
+      background: var(--surface);
+      color: var(--text-dimmer);
+      text-decoration: line-through;
+      opacity: 0.5;
+    }
+    .move-chip.current {
+      background: var(--accent);
+      color: #111;
+      border-color: var(--accent);
+    }
+
+    /* Empty state */
+    .empty-state {
+      padding: 40px 24px;
+      text-align: center;
+      color: var(--text-dimmer);
+    }
+    .empty-state .big-icon {
+      font-size: 48px;
+      margin-bottom: 16px;
+      opacity: 0.4;
+    }
+    .empty-state p {
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    /* Solved state */
+    .solved-banner {
+      margin: 16px 24px;
+      padding: 16px;
+      background: rgba(0,155,72,0.12);
+      border: 1px solid rgba(0,155,72,0.3);
+      border-radius: var(--radius);
+      text-align: center;
+      color: #5dba80;
+      font-weight: 600;
+    }
+
+    /* =====================================================================
+       SPINNER
+       ===================================================================== */
+    .spinner {
+      display: inline-block;
+      width: 16px; height: 16px;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      vertical-align: middle;
+      margin-right: 8px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* =====================================================================
+       CUBE VISUALIZATION (mini 2D net preview)
+       ===================================================================== */
+    .viz-section {
+      margin-top: 28px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+    }
+
+    .mini-net {
+      display: grid;
+      grid-template-areas:
+        ". u . ."
+        "l f r b"
+        ". d . .";
+      gap: 2px;
+      width: fit-content;
+      margin: 12px auto 0;
+    }
+
+    .mini-face { display: grid; grid-template-columns: repeat(3, 14px); grid-template-rows: repeat(3, 14px); gap: 1px; }
+    .mini-face[data-face="U"] { grid-area: u; }
+    .mini-face[data-face="L"] { grid-area: l; }
+    .mini-face[data-face="F"] { grid-area: f; }
+    .mini-face[data-face="R"] { grid-area: r; }
+    .mini-face[data-face="D"] { grid-area: d; }
+    .mini-face[data-face="B"] { grid-area: b; }
+
+    .mini-sticker {
+      border-radius: 1px;
+      background: var(--gray);
+    }
+
+    /* =====================================================================
+       RESPONSIVE TWEAKS
+       ===================================================================== */
+    @media (max-width: 900px) {
+      .main { grid-template-columns: 1fr; height: auto; overflow: visible; }
+      .solution-panel { min-height: 500px; border-top: 1px solid var(--border); }
+      .editor-panel { border-right: none; }
+    }
+    @media (max-width: 680px) {
+      .editor-panel { padding: 20px 12px; }
+      .cube-net { gap: 4px; }
+      .face-grid { grid-template-columns: repeat(3, 22px); grid-template-rows: repeat(3, 22px); gap: 2px; padding: 3px; }
+      .face-name { font-size: 9px; letter-spacing: 0; }
+    }
+  </style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ====== HEADER ====== -->
+  <header>
+    <div class="logo-cubes">
+      <div class="logo-cube" style="background:var(--red)"></div>
+      <div class="logo-cube" style="background:var(--orange)"></div>
+      <div class="logo-cube" style="background:var(--yellow)"></div>
+      <div class="logo-cube" style="background:var(--green)"></div>
+      <div class="logo-cube" style="background:var(--blue)"></div>
+      <div class="logo-cube" style="background:var(--white)"></div>
+    </div>
+    <h1>Rubik's Cube Solver</h1>
+    <span class="subtitle">Powered by Kociemba two-phase algorithm</span>
+  </header>
+
+  <div class="main">
+
+    <!-- ====== LEFT: EDITOR PANEL ====== -->
+    <div class="editor-panel">
+
+      <!-- Color palette -->
+      <div class="section-label">1 · Select a color, then click stickers</div>
+      <div class="palette-row" id="palette">
+        <!-- Swatches injected by JS -->
+      </div>
+
+      <!-- Cube net -->
+      <div class="section-label">2 · Fill in your cube's current state</div>
+      <div class="cube-net" id="cubeNet">
+        <!-- Face grids injected by JS -->
+      </div>
+
+      <!-- Actions -->
+      <div class="section-label">3 · Validate &amp; Solve</div>
+      <div class="action-row">
+        <button class="btn btn-primary" id="btnSolve">Solve Cube</button>
+        <button class="btn btn-secondary" id="btnValidate">Validate Only</button>
+        <button class="btn btn-secondary" id="btnScramble">Load Example</button>
+        <button class="btn btn-danger" id="btnReset">Reset</button>
+      </div>
+
+      <div class="status-bar" id="statusBar"></div>
+
+      <!-- Mini visualization updated as solution progresses -->
+      <div class="viz-section">
+        <div class="section-label">Current cube state preview</div>
+        <div class="mini-net" id="miniNet"></div>
+      </div>
+
+    </div><!-- /editor-panel -->
+
+    <!-- ====== RIGHT: SOLUTION PANEL ====== -->
+    <div class="solution-panel">
+
+      <div class="solution-header">
+        <h2>Solution</h2>
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+        <div class="progress-label" id="progressLabel">No solution loaded</div>
+      </div>
+
+      <!-- Large current move display -->
+      <div class="move-display" id="moveDisplay">
+        <div class="move-notation" id="moveNotation">—</div>
+        <div class="move-explanation" id="moveExplanation">Enter your cube state and press Solve.</div>
+      </div>
+
+      <!-- Navigation buttons -->
+      <div class="nav-controls">
+        <button class="btn btn-secondary" id="btnRestart" disabled>↩ Restart</button>
+        <button class="btn btn-secondary" id="btnPrev" disabled>← Prev</button>
+        <button class="btn btn-secondary" id="btnNext" disabled>Next →</button>
+      </div>
+
+      <!-- Full move list -->
+      <div class="solution-list-header">
+        <span>All moves</span>
+        <span id="totalMovesLabel"></span>
+      </div>
+      <div class="solution-scroll">
+        <div id="solutionContent">
+          <div class="empty-state">
+            <div class="big-icon">🧩</div>
+            <p>Fill in your cube's colors above,<br>then press <strong>Solve Cube</strong>.</p>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /solution-panel -->
+
+  </div><!-- /main -->
+</div><!-- /app -->
+
+<script>
+// ============================================================================
+// CUBE STATE MODEL
+// ============================================================================
+
+/*
+  Internal state: cubeState[face][row][col]
+  face ∈ {U, R, F, D, L, B}
+  Values: face letter (U/R/F/D/L/B) or null (unset)
+
+  Centers are pre-filled and locked.
+*/
+
+// Face order for kociemba string: U R F D L B
+const FACE_ORDER = ["U", "R", "F", "D", "L", "B"];
+
+// Face display info
+const FACE_INFO = {
+  U: { label: "White (Top)",   color: "#f5f5f0", textColor: "#333" },
+  R: { label: "Red (Right)",   color: "#c8102e", textColor: "#fff" },
+  F: { label: "Green (Front)", color: "#009b48", textColor: "#fff" },
+  D: { label: "Yellow (Bot)",  color: "#ffd700", textColor: "#333" },
+  L: { label: "Orange (Left)", color: "#ff5800", textColor: "#fff" },
+  B: { label: "Blue (Back)",   color: "#0051a2", textColor: "#fff" },
+};
+
+// Human-readable move explanations
+const MOVE_EXPLANATIONS = {
+  "U":  "Rotate the Upper (White) face clockwise",
+  "U'": "Rotate the Upper (White) face counterclockwise",
+  "U2": "Rotate the Upper (White) face 180°",
+  "D":  "Rotate the Down (Yellow) face clockwise",
+  "D'": "Rotate the Down (Yellow) face counterclockwise",
+  "D2": "Rotate the Down (Yellow) face 180°",
+  "R":  "Rotate the Right (Red) face clockwise",
+  "R'": "Rotate the Right (Red) face counterclockwise",
+  "R2": "Rotate the Right (Red) face 180°",
+  "L":  "Rotate the Left (Orange) face clockwise",
+  "L'": "Rotate the Left (Orange) face counterclockwise",
+  "L2": "Rotate the Left (Orange) face 180°",
+  "F":  "Rotate the Front (Green) face clockwise",
+  "F'": "Rotate the Front (Green) face counterclockwise",
+  "F2": "Rotate the Front (Green) face 180°",
+  "B":  "Rotate the Back (Blue) face clockwise",
+  "B'": "Rotate the Back (Blue) face counterclockwise",
+  "B2": "Rotate the Back (Blue) face 180°",
+};
+
+// Initialize cube state: centers pre-filled, rest null
+function makeFreshState() {
+  const state = {};
+  for (const face of FACE_ORDER) {
+    state[face] = Array.from({length: 3}, () => Array(3).fill(null));
+    state[face][1][1] = face; // center is fixed
+  }
+  return state;
+}
+
+// ============================================================================
+// APPLICATION STATE
+// ============================================================================
+
+let cubeState = makeFreshState();
+let selectedColor = "U"; // currently selected palette color
+let solution = [];        // array of move strings
+let stepIndex = -1;       // -1 = not started, 0 = on first move, etc.
+let stateCache = [];      // stateCache[i] = cube state after applying solution[0..i]
+
+// ============================================================================
+// CUBE LOGIC: Apply moves to state for visualization
+// ============================================================================
+
+/**
+ * Convert cubeState to kociemba string (54 chars, URFDLB order, row-major).
+ * Unset stickers (null) become '?' — will fail validation.
+ */
+function stateToString(state) {
+  let s = "";
+  for (const face of FACE_ORDER) {
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        s += state[face][r][c] ?? "?";
+      }
+    }
+  }
+  return s;
+}
+
+/**
+ * Convert kociemba string back to state object.
+ */
+function stringToState(s) {
+  const state = makeFreshState();
+  let i = 0;
+  for (const face of FACE_ORDER) {
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        state[face][r][c] = s[i++];
+      }
+    }
+  }
+  return state;
+}
+
+/**
+ * Deep-clone a cube state.
+ */
+function cloneState(state) {
+  const out = {};
+  for (const face of FACE_ORDER) {
+    out[face] = state[face].map(row => [...row]);
+  }
+  return out;
+}
+
+/**
+ * Apply a single kociemba move to a state (returns new state).
+ *
+ * CYCLES lists, per face, the 4 neighbouring strips in clockwise order:
+ * strip[0] → strip[1] → strip[2] → strip[3] → strip[0], sticker by sticker.
+ * Clockwise moves stickers 1 strip ahead, 180° moves 2, counterclockwise 3.
+ */
+function applyMove(state, move) {
+  const s = cloneState(state);
+
+  // Rotate the 9 stickers of a face clockwise (new[r][c] = old[2-c][r])
+  function rotateFaceCW(f) {
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 3; c++)
+        s[f][r][c] = state[f][2-c][r];
+  }
+  // Rotate face counter-clockwise (new[r][c] = old[c][2-r])
+  function rotateFaceCCW(f) {
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 3; c++)
+        s[f][r][c] = state[f][c][2-r];
+  }
+  // Rotate face 180°
+  function rotateFace180(f) {
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 3; c++)
+        s[f][r][c] = state[f][2-r][2-c];
+  }
+
+  const base   = move.replace("'","").replace("2","");
+  const is180  = move.includes("2");
+  const isCCW  = move.includes("'");
+
+  const CYCLES = {
+    // U CW: F-top → L-top → B-top → R-top → F-top
+    U: [
+      [["F",0,0],["F",0,1],["F",0,2]],
+      [["L",0,0],["L",0,1],["L",0,2]],
+      [["B",0,0],["B",0,1],["B",0,2]],
+      [["R",0,0],["R",0,1],["R",0,2]],
+    ],
+    // D CW: F-bottom → R-bottom → B-bottom → L-bottom → F-bottom
+    D: [
+      [["F",2,0],["F",2,1],["F",2,2]],
+      [["R",2,0],["R",2,1],["R",2,2]],
+      [["B",2,0],["B",2,1],["B",2,2]],
+      [["L",2,0],["L",2,1],["L",2,2]],
+    ],
+    // R CW: F-right → U-right → B-left(rev) → D-right → F-right
+    R: [
+      [["F",0,2],["F",1,2],["F",2,2]],
+      [["U",0,2],["U",1,2],["U",2,2]],
+      [["B",2,0],["B",1,0],["B",0,0]], // B col reversed top-bottom
+      [["D",0,2],["D",1,2],["D",2,2]],
+    ],
+    // L CW: U-left → F-left → D-left → B-right(rev) → U-left
+    L: [
+      [["U",0,0],["U",1,0],["U",2,0]],
+      [["F",0,0],["F",1,0],["F",2,0]],
+      [["D",0,0],["D",1,0],["D",2,0]],
+      [["B",2,2],["B",1,2],["B",0,2]], // B col reversed top-bottom
+    ],
+    // F CW: U-bottom → R-left → D-top(rev) → L-right(rev) → U-bottom
+    F: [
+      [["U",2,0],["U",2,1],["U",2,2]],
+      [["R",0,0],["R",1,0],["R",2,0]],
+      [["D",0,2],["D",0,1],["D",0,0]], // reversed L→R
+      [["L",2,2],["L",1,2],["L",0,2]], // reversed bottom→top
+    ],
+    // B CW: U-top(rev) → L-left → D-bottom → R-right(rev) → U-top(rev)
+    B: [
+      [["U",0,2],["U",0,1],["U",0,0]], // reversed R→L
+      [["L",0,0],["L",1,0],["L",2,0]],
+      [["D",2,0],["D",2,1],["D",2,2]],
+      [["R",2,2],["R",1,2],["R",0,2]], // reversed bottom→top
+    ],
+  };
+
+  const cycle = CYCLES[base];
+
+  // Read original sticker values for all 4 groups
+  const vals = cycle.map(grp => grp.map(([f,r,c]) => state[f][r][c]));
+
+  const shift = is180 ? 2 : isCCW ? 3 : 1;
+
+  for (let i = 0; i < 4; i++) {
+    const target = cycle[(i + shift) % 4];
+    for (let j = 0; j < 3; j++) {
+      const [f,r,c] = target[j];
+      s[f][r][c] = vals[i][j];
+    }
+  }
+
+  if (is180)      rotateFace180(base);
+  else if (isCCW) rotateFaceCCW(base);
+  else            rotateFaceCW(base);
+
+  return s;
+}
+
+// ============================================================================
+// DOM BUILDING
+// ============================================================================
+
+/**
+ * Build the color palette swatches.
+ */
+function buildPalette() {
+  const container = document.getElementById("palette");
+  for (const face of FACE_ORDER) {
+    const info = FACE_INFO[face];
+    const swatch = document.createElement("div");
+    swatch.className = "palette-swatch" + (face === selectedColor ? " active" : "");
+    swatch.style.background = info.color;
+    swatch.title = info.label;
+    swatch.dataset.face = face;
+    swatch.addEventListener("click", () => selectColor(face));
+    container.appendChild(swatch);
+  }
+  // Label
+  const lbl = document.createElement("span");
+  lbl.className = "palette-label";
+  lbl.id = "paletteLabel";
+  lbl.textContent = FACE_INFO[selectedColor].label;
+  container.appendChild(lbl);
+}
+
+/**
+ * Build the full cube net (6 faces × 3×3 grids).
+ */
+function buildCubeNet() {
+  const net = document.getElementById("cubeNet");
+  net.innerHTML = "";
+
+  for (const face of FACE_ORDER) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "face-wrapper";
+    wrapper.dataset.face = face;
+
+    const name = document.createElement("div");
+    name.className = "face-name";
+    name.textContent = face === "U" ? "Top (White)" :
+                       face === "D" ? "Bot (Yellow)" :
+                       face === "R" ? "Right (Red)" :
+                       face === "L" ? "Left (Orange)" :
+                       face === "F" ? "Front (Green)" :
+                       "Back (Blue)";
+    wrapper.appendChild(name);
+
+    const grid = document.createElement("div");
+    grid.className = "face-grid";
+    grid.id = `face-${face}`;
+
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        const sticker = document.createElement("div");
+        sticker.className = "sticker";
+        sticker.dataset.face = face;
+        sticker.dataset.row = r;
+        sticker.dataset.col = c;
+
+        const isCenter = (r === 1 && c === 1);
+        if (isCenter) {
+          sticker.classList.add("center");
+          sticker.classList.add(`color-${face}`);
+        }
+
+        sticker.addEventListener("click", () => {
+          if (!isCenter) onStickerClick(face, r, c);
+        });
+
+        grid.appendChild(sticker);
+      }
+    }
+
+    wrapper.appendChild(grid);
+    net.appendChild(wrapper);
+  }
+}
+
+/**
+ * Build the mini net preview (smaller version).
+ */
+function buildMiniNet() {
+  const net = document.getElementById("miniNet");
+  net.innerHTML = "";
+  for (const face of FACE_ORDER) {
+    const miniF = document.createElement("div");
+    miniF.className = "mini-face";
+    miniF.dataset.face = face;
+    miniF.id = `mini-face-${face}`;
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        const s = document.createElement("div");
+        s.className = "mini-sticker";
+        s.id = `ms-${face}-${r}-${c}`;
+        miniF.appendChild(s);
+      }
+    }
+    net.appendChild(miniF);
+  }
+}
+
+// ============================================================================
+// INTERACTION
+// ============================================================================
+
+function selectColor(face) {
+  selectedColor = face;
+  document.querySelectorAll(".palette-swatch").forEach(sw => {
+    sw.classList.toggle("active", sw.dataset.face === face);
+  });
+  document.getElementById("paletteLabel").textContent = FACE_INFO[face].label;
+}
+
+function onStickerClick(face, row, col) {
+  cubeState[face][row][col] = selectedColor;
+  showEditedCube();
+}
+
+/**
+ * Redraw after any change to cubeState. The old solution no longer applies, so drop it.
+ */
+function showEditedCube() {
+  renderCubeNet();
+  updateMiniNet(cubeState);
+  resetSolution();
+  hideStatus();
+}
+
+/**
+ * Render all stickers based on cubeState.
+ */
+function renderCubeNet() {
+  for (const face of FACE_ORDER) {
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        const el = document.querySelector(
+          `.sticker[data-face="${face}"][data-row="${r}"][data-col="${c}"]`
+        );
+        if (!el) continue;
+        // Remove old color classes
+        el.className = "sticker";
+        if (r === 1 && c === 1) el.classList.add("center");
+        const val = cubeState[face][r][c];
+        if (val) el.classList.add(`color-${val}`);
+      }
+    }
+  }
+}
+
+/**
+ * Update the mini preview net from a state object.
+ */
+function updateMiniNet(state) {
+  for (const face of FACE_ORDER) {
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        const el = document.getElementById(`ms-${face}-${r}-${c}`);
+        if (!el) continue;
+        const val = state[face][r][c];
+        el.style.background = val ? FACE_INFO[val].color : "";
+      }
+    }
+  }
+}
+
+// ============================================================================
+// VALIDATION & SOLVING (API calls)
+// ============================================================================
+
+function showStatus(msg, type) {
+  const bar = document.getElementById("statusBar");
+  bar.textContent = msg;
+  bar.className = `status-bar visible ${type}`;
+}
+
+function hideStatus() {
+  document.getElementById("statusBar").className = "status-bar";
+}
+
+function countMissing(cubeStr) {
+  return (cubeStr.match(/\?/g) || []).length;
+}
+
+async function validateCube() {
+  hideStatus();
+  const cubeStr = stateToString(cubeState);
+
+  const missing = countMissing(cubeStr);
+  if (missing > 0) {
+    showStatus(`${missing} sticker(s) not filled in yet. Please color all squares.`, "error");
+    return false;
+  }
+
+  showStatus("⏳ Validating...", "info");
+  try {
+    const resp = await fetch("/api/validate", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({cube: cubeStr}),
+    });
+    const data = await resp.json();
+    if (data.valid) {
+      showStatus("✓ Cube state is valid!", "success");
+      return true;
+    } else {
+      showStatus(`✗ ${data.error}`, "error");
+      return false;
+    }
+  } catch (e) {
+    showStatus("Network error. Is the server running?", "error");
+    return false;
+  }
+}
+
+async function solveCube() {
+  hideStatus();
+  const cubeStr = stateToString(cubeState);
+
+  const missing = countMissing(cubeStr);
+  if (missing > 0) {
+    showStatus(`${missing} sticker(s) not filled in yet. Please color all squares.`, "error");
+    return;
+  }
+
+  // Disable button, show spinner
+  const btn = document.getElementById("btnSolve");
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>Solving…';
+
+  try {
+    const resp = await fetch("/api/solve", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({cube: cubeStr}),
+    });
+    const data = await resp.json();
+    if (stateToString(cubeState) !== cubeStr) return; // cube edited while solving
+
+    if (data.error) {
+      showStatus(`✗ ${data.error}`, "error");
+      return;
+    }
+
+    // Load solution
+    solution = data.solution;
+    stepIndex = -1;
+    updateMiniNet(cubeState);
+
+    // Pre-compute all intermediate states so navigation is O(1)
+    stateCache = [];
+    let state = cubeState;
+    for (const mv of solution) {
+      state = applyMove(state, mv);
+      stateCache.push(state);
+    }
+
+    if (solution.length === 0) {
+      showStatus("✓ This cube is already solved!", "success");
+      renderSolvedBanner();
+    } else {
+      showStatus(`✓ Solution found: ${solution.length} moves`, "success");
+      renderSolutionPanel();
+    }
+
+  } catch (e) {
+    showStatus("Network error. Is the server running?", "error");
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = "Solve Cube";
+  }
+}
+
+// ============================================================================
+// SOLUTION PANEL RENDERING
+// ============================================================================
+
+function resetSolution() {
+  solution = [];
+  stateCache = [];
+  stepIndex = -1;
+  document.getElementById("progressFill").style.width = "0%";
+  document.getElementById("progressLabel").textContent = "No solution loaded";
+  document.getElementById("moveNotation").textContent = "—";
+  document.getElementById("moveExplanation").textContent = "Enter your cube state and press Solve.";
+  document.getElementById("solutionContent").innerHTML =
+    `<div class="empty-state"><div class="big-icon">🧩</div>
+     <p>Fill in your cube's colors above,<br>then press <strong>Solve Cube</strong>.</p></div>`;
+  document.getElementById("totalMovesLabel").textContent = "";
+  ["btnRestart","btnPrev","btnNext"].forEach(id => document.getElementById(id).disabled = true);
+}
+
+function renderSolvedBanner() {
+  document.getElementById("progressLabel").textContent = "Already solved!";
+  document.getElementById("progressFill").style.width = "100%";
+  document.getElementById("moveNotation").textContent = "✓";
+  document.getElementById("moveExplanation").textContent = "The cube is already solved!";
+  document.getElementById("solutionContent").innerHTML =
+    '<div class="solved-banner">🎉 Cube is already solved!</div>';
+  document.getElementById("totalMovesLabel").textContent = "0 moves";
+  ["btnRestart","btnPrev","btnNext"].forEach(id => document.getElementById(id).disabled = true);
+}
+
+function renderSolutionPanel() {
+  // Enable nav buttons
+  document.getElementById("btnNext").disabled = false;
+  document.getElementById("btnRestart").disabled = false;
+
+  renderMoveChips();
+  updateStepDisplay();
+}
+
+function renderMoveChips() {
+  const content = document.getElementById("solutionContent");
+  const chips = document.createElement("div");
+  chips.className = "move-chips";
+  chips.id = "moveChips";
+
+  solution.forEach((move, i) => {
+    const chip = document.createElement("div");
+    chip.className = "move-chip";
+    chip.id = `chip-${i}`;
+    chip.textContent = move;
+    chip.title = MOVE_EXPLANATIONS[move] || move;
+    chip.addEventListener("click", () => jumpToStep(i));
+    chips.appendChild(chip);
+  });
+
+  content.innerHTML = "";
+  content.appendChild(chips);
+
+  document.getElementById("totalMovesLabel").textContent = `${solution.length} moves`;
+}
+
+function updateStepDisplay() {
+  const total = solution.length;
+
+  // Progress
+  const done = stepIndex + 1; // steps completed (0 when not started)
+  const pct = total > 0 ? (done / total) * 100 : 0;
+  document.getElementById("progressFill").style.width = `${pct}%`;
+  document.getElementById("progressLabel").textContent =
+    done === total ? `${total} / ${total} — Solved! 🎉` : `${done} / ${total} moves done`;
+
+  // Current move display
+  const currentMove = solution[stepIndex];
+  document.getElementById("moveNotation").textContent = currentMove ?? "—";
+  document.getElementById("moveExplanation").textContent =
+    currentMove ? MOVE_EXPLANATIONS[currentMove] : "Press Next → to start.";
+
+  // Nav button states
+  document.getElementById("btnPrev").disabled = stepIndex < 0;
+  document.getElementById("btnNext").disabled = stepIndex >= total - 1;
+
+  // Highlight chips
+  document.querySelectorAll(".move-chip").forEach((chip, i) => {
+    chip.className = "move-chip" +
+      (i < stepIndex ? " done" : "") +
+      (i === stepIndex ? " current" : "");
+  });
+
+  // Scroll current chip into view
+  const currentChip = document.getElementById(`chip-${stepIndex}`);
+  if (currentChip) currentChip.scrollIntoView({block: "nearest", behavior: "smooth"});
+}
+
+function jumpToStep(targetIndex) {
+  stepIndex = targetIndex;
+  updateStepDisplay();
+  updateMiniNet(stepIndex < 0 ? cubeState : stateCache[stepIndex]);
+}
+
+// ============================================================================
+// NAVIGATION HANDLERS
+// ============================================================================
+
+document.getElementById("btnNext").addEventListener("click", () => jumpToStep(stepIndex + 1));
+document.getElementById("btnPrev").addEventListener("click", () => jumpToStep(stepIndex - 1));
+document.getElementById("btnRestart").addEventListener("click", () => jumpToStep(-1));
+
+// ============================================================================
+// MAIN ACTION BUTTONS
+// ============================================================================
+
+document.getElementById("btnValidate").addEventListener("click", validateCube);
+document.getElementById("btnSolve").addEventListener("click", solveCube);
+
+document.getElementById("btnReset").addEventListener("click", () => {
+  cubeState = makeFreshState();
+  showEditedCube();
+});
+
+// test_solver.py checks that every example is a real cube and takes the moves its label says
+const EXAMPLES = [
+  { label: "Almost solved — 1 move",  state: "UUUUUUUUUBBBRRRRRRRRRFFFFFFDDDDDDDDDFFFLLLLLLLLLBBBBBB" },
+  { label: "Beginner — 3 moves",      state: "DULDUDRRDRRURRDRRDFFBFFBBBBLLUUDUUDRLLULLULLDBBFFBFFBF" },
+  { label: "Easy — 5 moves",          state: "UUUUUULLLDFFLRDBRDFBBFFFLLLUUUDDDRRRBBDDLRDLFRRRFBBFBB" },
+  { label: "Easy — 7 moves",          state: "UDUUUUDUDFBBRRRFBBRRRFFBRRRUDUDDDDUDFFBLLLFFBLLLFBBLLL" },
+  { label: "Medium — 9 moves",        state: "DUUUUDDUUBBBRRRFFFRRRFFFRLRDDUUDDDDUBBBLLLFFFLLLBBBLRL" },
+  { label: "Medium — 11 moves",       state: "FFFUUUFFFDFDRRRLLLLLLDFDUBUBDBBDBBDBUBULLLRRRRRRUBUDFD" },
+  { label: "Medium — 13 moves",       state: "FDDUUURRRULRDRDLFFBBBFFLFFUUUBLDLLDLLRDULRBBRFFUBBBDRD" },
+  { label: "Hard — 15 moves",         state: "URUFUBFLBUUFRRRUUBRFLDFURFLBRFBDFDLDBDDLLLFDDRDRBBBLUL" },
+  { label: "Hard — 17 moves",         state: "DLUUUDFLUFBFBRBFFDRULDFLLULBRDDDUBFBBBDFLRUFURDLRBLRRR" },
+  { label: "Expert — 19 moves",       state: "RRRBUFUUULRBBRDLUBFFBFFLFFBDDDLDLRDRFRLULLFDLUUUBBBDRD" },
+  { label: "Hard — 17 moves (v2)",    state: "LBLRURDUDRUDFRDRUDBFBRFRBBBUDULDLRFRUDLULBUDLFLFFBBFLF" },
+];
+let exampleIndex = 0;
+
+document.getElementById("btnScramble").addEventListener("click", () => {
+  const ex = EXAMPLES[exampleIndex % EXAMPLES.length];
+  exampleIndex++;
+  cubeState = stringToState(ex.state);
+  showEditedCube();
+  showStatus(`Example loaded: ${ex.label}. Press Solve Cube!`, "info");
+});
+
+// ============================================================================
+// BOOT
+// ============================================================================
+
+buildPalette();
+buildCubeNet();
+buildMiniNet();
+renderCubeNet();
+updateMiniNet(cubeState);
+
+// Version info
+const VERSION = "v1.7.0";
+console.log(`Rubik Solver ${VERSION} loaded`);
+document.body.insertAdjacentHTML('beforeend', `<div style="position:fixed;bottom:5px;right:5px;font-size:10px;color:#7a7f8e;font-family:monospace;">${VERSION}</div>`);
+</script>
+</body>
+</html>
